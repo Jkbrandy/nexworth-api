@@ -7,6 +7,7 @@ import { Merchant } from "../models/Merchant.js";
 import { Payment } from "../models/Payment.js";
 import { AuditLog } from "../models/AuditLog.js";
 import { SmsLog } from "../models/SmsLog.js";
+import { Notification } from "../models/Notification.js";
 import { generateCredentialId, generateCredentialCode, credentialQrPayload } from "../utils/credential.js";
 import { generateResetToken } from "../utils/resetToken.js";
 import { sendSetPasswordEmail } from "../utils/email.js";
@@ -63,6 +64,13 @@ export async function approveUser(req: AuthedRequest, res: Response) {
   const approvalTitle = "You're verified on Nexworth";
   const approvalBody = `You're verified! Complete payment to activate your digital discount card.`;
 
+  await Notification.create({
+    userId: user.id,
+    type: "kyc_approved",
+    title: approvalTitle,
+    body: approvalBody,
+  });
+
   await resend.emails.send({
     from: env.RESEND_FROM_EMAIL,
     to: user.email,
@@ -76,12 +84,16 @@ export async function approveUser(req: AuthedRequest, res: Response) {
   });
 
   // SMS is Ghana-only for now (see utils/sms.ts) — UK members just get the
-  // email above until a UK-capable provider is wired up.
-  const smsResult = await sendSms(user.phone, approvalBody, user.name);
+  // email and in-app notification above until a UK-capable provider is
+  // wired up. The message itself is env-configurable (SMS_KYC_APPROVED_MESSAGE)
+  // rather than sharing approvalBody, so it can be edited independently of
+  // the email/notification copy — e.g. shortened for cost — without a deploy.
+  const smsMessage = env.SMS_KYC_APPROVED_MESSAGE;
+  const smsResult = await sendSms(user.phone, smsMessage, user.name);
   await SmsLog.create({
     recipientPhone: user.phone,
     recipientName: user.name,
-    message: approvalBody,
+    message: smsMessage,
     status: smsResult.success ? "sent" : "failed",
     providerMessageId: smsResult.providerMessageId,
     error: smsResult.error,

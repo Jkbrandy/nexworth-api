@@ -6,6 +6,7 @@ export const NOTIFICATION_TYPES = [
   "generic",
   "merchant_discount_code_expiring",
   "merchant_application_approved",
+  "kyc_approved",
 ] as const;
 
 const notificationSchema = new Schema(

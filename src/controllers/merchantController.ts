@@ -2,12 +2,13 @@ import type { Request, Response } from "express";
 import { z } from "zod";
 import { Merchant, MERCHANT_STATUSES } from "../models/Merchant.js";
 import { User, MARKETS } from "../models/User.js";
-import { Offer } from "../models/Offer.js";
+import { Offer, type OfferDoc } from "../models/Offer.js";
 import { Redemption } from "../models/Redemption.js";
 import { VerificationEvent } from "../models/VerificationEvent.js";
 import { AuditLog } from "../models/AuditLog.js";
 import { Notification } from "../models/Notification.js";
 import { resolvePhoneForMarket, MARKET_NAMES, type Market } from "../utils/phone.js";
+import { resolveMapsUrlCoordinates } from "../utils/mapsUrl.js";
 import { zodErrorMessage } from "../utils/zodError.js";
 import { hashPassword } from "../utils/password.js";
 import { signToken, decodeTokenExpiry } from "../utils/jwt.js";
@@ -34,10 +35,31 @@ function toLocationDoc(location: z.infer<typeof locationInputSchema>, market: Ma
     city: location.city,
     country: MARKET_NAMES[market],
     mapsUrl: location.mapsUrl,
-    // No Places/Geocoding API wired up (admin pastes a Maps link instead) —
-    // coordinates stay zeroed; the 2dsphere index is unused until that lands.
+    // Populated shortly after creation by resolveLocationCoordinates below —
+    // left zeroed here so a slow/failed Maps-link resolution can't delay or
+    // break the merchant record being created.
     coordinates: { type: "Point" as const, coordinates: [0, 0] },
   };
+}
+
+/**
+ * Best-effort, fires after the merchant record already exists (same pattern
+ * as the welcome email in authController) — parses the merchant-supplied
+ * Google Maps link for real coordinates and patches them onto the specific
+ * location subdocument. A link that can't be resolved (e.g. a text-search
+ * link with no business match) just leaves coordinates at [0, 0], which the
+ * client treats as "unknown location" and falls back to a city-level pin for.
+ */
+function resolveLocationCoordinates(merchantId: string, locationId: string, mapsUrl: string) {
+  resolveMapsUrlCoordinates(mapsUrl)
+    .then((coords) => {
+      if (!coords) return;
+      return Merchant.updateOne(
+        { _id: merchantId, "locations._id": locationId },
+        { $set: { "locations.$.coordinates.coordinates": [coords.lng, coords.lat] } },
+      );
+    })
+    .catch((err) => console.error("resolveLocationCoordinates failed", err));
 }
 
 const createMerchantSchema = z.object({
@@ -82,10 +104,65 @@ const registerMerchantSchema = z.object({
   location: locationInputSchema,
 });
 
+// What an offer looks like in the public summary attached to each merchant
+// on the Find Merchants listing/card — deliberately excludes `code` and
+// `minimumPurchaseAmount` (see the "V1 note" on the Offer model: those must
+// never be included in a public summary).
+function toPublicOffer(offer: OfferDoc) {
+  return {
+    id: offer.id,
+    title: offer.title,
+    discountType: offer.discountType,
+    discountValue: offer.discountValue,
+    terms: offer.terms,
+    isOnline: offer.isOnline,
+    validTo: offer.validTo,
+  };
+}
+
 /** Public — only merchants that have cleared review, for the Find Merchants page. */
 export async function listMerchants(_req: Request, res: Response) {
   const merchants = await Merchant.find({ status: "active" }).sort({ createdAt: -1 });
-  return res.json({ merchants });
+  const merchantIds = merchants.map((m) => m._id);
+
+  const now = new Date();
+  const [offers, redemptionCounts] = await Promise.all([
+    // Live offers only — active, and within their validFrom/validTo window
+    // (a merchant's own portal can see inactive/expired ones; the public
+    // card/detail view should only ever show what's actually redeemable
+    // right now). Sorted best-value-first so the card can show the top
+    // discount plus a "+N more" count without the client re-sorting.
+    Offer.find({
+      merchantId: { $in: merchantIds },
+      isActive: true,
+      $and: [
+        { $or: [{ validFrom: { $exists: false } }, { validFrom: null }, { validFrom: { $lte: now } }] },
+        { $or: [{ validTo: { $exists: false } }, { validTo: null }, { validTo: { $gte: now } }] },
+      ],
+    }).sort({ discountValue: -1 }),
+    Redemption.aggregate<{ _id: unknown; count: number }>([
+      { $match: { merchantId: { $in: merchantIds } } },
+      { $group: { _id: "$merchantId", count: { $sum: 1 } } },
+    ]),
+  ]);
+
+  const offersByMerchant = new Map<string, ReturnType<typeof toPublicOffer>[]>();
+  for (const offer of offers) {
+    const key = String(offer.merchantId);
+    const list = offersByMerchant.get(key) ?? [];
+    list.push(toPublicOffer(offer));
+    offersByMerchant.set(key, list);
+  }
+
+  const redemptionCountByMerchant = new Map(redemptionCounts.map((r) => [String(r._id), r.count]));
+
+  const enriched = merchants.map((merchant) => ({
+    ...merchant.toJSON(),
+    offers: offersByMerchant.get(merchant.id) ?? [],
+    redemptionCount: redemptionCountByMerchant.get(merchant.id) ?? 0,
+  }));
+
+  return res.json({ merchants: enriched });
 }
 
 /** Admin — every merchant regardless of status, for the review/management table. */
@@ -116,6 +193,7 @@ export async function createMerchant(req: AuthedRequest, res: Response) {
     status: "active",
     locations: location ? [toLocationDoc(location, country, rest.name)] : [],
   });
+  if (location) resolveLocationCoordinates(merchant.id, merchant.locations[0]!.id, location.mapsUrl);
   return res.status(201).json({ merchant });
 }
 
@@ -149,6 +227,7 @@ export async function registerMerchant(req: Request, res: Response) {
     status: "pending",
     locations: [toLocationDoc(location, country, rest.name)],
   });
+  resolveLocationCoordinates(merchant.id, merchant.locations[0]!.id, location.mapsUrl);
 
   const passwordHash = await hashPassword(password);
   const user = await User.create({
@@ -199,6 +278,7 @@ export async function updateMerchant(req: AuthedRequest, res: Response) {
   }
 
   const merchant = await Merchant.findByIdAndUpdate(req.params.id, update, { new: true });
+  if (merchant && location) resolveLocationCoordinates(merchant.id, merchant.locations[0]!.id, location.mapsUrl);
 
   // First-time approval only (pending -> active) — reactivating a merchant
   // that was previously suspended goes through the same status value but

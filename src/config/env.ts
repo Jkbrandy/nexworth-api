@@ -23,6 +23,12 @@ const envSchema = z.object({
   // degrades to a clear per-recipient failure until both are set.
   FLOCKTEXT_API_KEY: z.string().optional(),
   FLOCKTEXT_SENDER_ID: z.string().optional(),
+  // The SMS sent to a member when their KYC is approved (see
+  // adminController.approveUser) — configurable so it can be edited (e.g.
+  // shortened for cost, translated) without a code deploy.
+  SMS_KYC_APPROVED_MESSAGE: z
+    .string()
+    .default("You're verified! Complete payment to activate your digital discount card."),
   CLIENT_URL: z.string().default("http://localhost:3000"),
   // Comma-separated extra origins allowed to call the API (e.g. a Vercel
   // preview/production URL) beyond CLIENT_URL, which stays the one used for
