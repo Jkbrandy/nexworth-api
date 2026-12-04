@@ -11,8 +11,7 @@ import { resolvePhoneForMarket, MARKET_NAMES, type Market } from "../utils/phone
 import { resolveMapsUrlCoordinates } from "../utils/mapsUrl.js";
 import { zodErrorMessage } from "../utils/zodError.js";
 import { hashPassword } from "../utils/password.js";
-import { signToken, decodeTokenExpiry } from "../utils/jwt.js";
-import { cookieOptions } from "./authController.js";
+import { startSession } from "../utils/session.js";
 import { resend } from "../config/resend.js";
 import { env } from "../config/env.js";
 import { renderEmail } from "../utils/emailTemplate.js";
@@ -240,10 +239,9 @@ export async function registerMerchant(req: Request, res: Response) {
     status: "verified",
   });
 
-  const token = signToken({ sub: user.id, role: "merchant" });
-  res.cookie(env.COOKIE_NAME, token, cookieOptions);
+  const expiresAt = startSession(req, res, { sub: user.id, role: "merchant" });
 
-  return res.status(201).json({ merchant, expiresAt: decodeTokenExpiry(token) });
+  return res.status(201).json({ merchant, expiresAt });
 }
 
 export async function updateMerchant(req: AuthedRequest, res: Response) {

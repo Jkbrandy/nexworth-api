@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import { env } from "../config/env.js";
 import { verifyToken } from "../utils/jwt.js";
 import { User } from "../models/User.js";
+import { clientFingerprint, cookieOptions } from "../utils/session.js";
 
 export interface AuthedRequest extends Request {
   userId?: string;
@@ -16,14 +17,18 @@ export interface AuthedRequest extends Request {
 export async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
   const token = req.cookies?.[env.COOKIE_NAME];
   if (!token) {
-    return res.status(401).json({ error: "Not authenticated" });
+    return res.status(401).json({ error: "Not authenticated", code: "SESSION_INVALID" });
   }
 
   try {
     const payload = verifyToken(token);
+    if (payload.fp !== clientFingerprint(req)) {
+      res.clearCookie(env.COOKIE_NAME, cookieOptions);
+      return res.status(401).json({ error: "Your session is no longer valid. Please sign in again.", code: "SESSION_INVALID" });
+    }
     const user = await User.findById(payload.sub).select("_id role status merchantId contactVerifiedAt");
     if (!user) {
-      return res.status(401).json({ error: "Not authenticated" });
+      return res.status(401).json({ error: "Not authenticated", code: "SESSION_INVALID" });
     }
     req.userId = user.id;
     req.userRole = user.role as "user" | "admin" | "merchant";
@@ -32,7 +37,7 @@ export async function requireAuth(req: AuthedRequest, res: Response, next: NextF
     if (payload.exp) req.tokenExpiresAt = new Date(payload.exp * 1000);
     next();
   } catch {
-    return res.status(401).json({ error: "Invalid or expired session" });
+    return res.status(401).json({ error: "Invalid or expired session", code: "SESSION_INVALID" });
   }
 }
 

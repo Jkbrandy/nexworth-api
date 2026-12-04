@@ -3,7 +3,7 @@ import { Payment } from "../models/Payment.js";
 import { Credential } from "../models/Credential.js";
 import { User } from "../models/User.js";
 import { env } from "../config/env.js";
-import { verifyTransaction, verifyWebhookSignature } from "../utils/paystack.js";
+import { verifyTransaction, verifyWebhookSignature, type PaidAmount } from "../utils/paystack.js";
 import { getOrCreatePricing } from "../utils/pricing.js";
 import type { AuthedRequest } from "../middleware/auth.js";
 
@@ -17,9 +17,16 @@ const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
  * the same reference (the `status: "pending"` filter makes the second call
  * a no-op).
  */
-async function confirmPayment(reference: string) {
+async function confirmPayment(reference: string, paid: PaidAmount): Promise<boolean> {
   const payment = await Payment.findOne({ providerRef: reference, status: "pending" });
-  if (!payment) return;
+  if (!payment) return false;
+
+  // The checkout amount is set in the browser, so "success" alone proves
+  // nothing about how much was paid.
+  if (paid.currency !== payment.currency || !(Number(paid.amount) >= Math.round(payment.amount * 100))) {
+    console.error("[payments] amount mismatch", { reference, expected: [payment.amount * 100, payment.currency], paid });
+    return false;
+  }
 
   payment.status = "confirmed";
   await payment.save();
@@ -32,6 +39,7 @@ async function confirmPayment(reference: string) {
     credential.expiresAt = new Date(now.getTime() + ONE_YEAR_MS);
     await credential.save();
   }
+  return true;
 }
 
 export async function getMyPricing(req: AuthedRequest, res: Response) {
@@ -93,9 +101,8 @@ export async function verifyPayment(req: AuthedRequest, res: Response) {
     return res.json({ confirmed: true });
   }
 
-  const { success } = await verifyTransaction(req.params.reference);
-  if (success) {
-    await confirmPayment(req.params.reference);
+  const { success, paid } = await verifyTransaction(req.params.reference);
+  if (success && (await confirmPayment(req.params.reference, paid))) {
     return res.json({ confirmed: true });
   }
 
@@ -110,11 +117,11 @@ export async function paystackWebhook(req: Request, res: Response) {
     return res.status(401).json({ error: "Invalid signature" });
   }
 
-  const event = req.body as { event?: string; data?: { reference?: string } };
+  const event = req.body as { event?: string; data?: { reference?: string } & PaidAmount };
   const reference = event.data?.reference;
 
   if (reference && event.event === "charge.success") {
-    await confirmPayment(reference);
+    await confirmPayment(reference, { amount: event.data?.amount, currency: event.data?.currency });
   } else if (reference && event.event === "charge.failed") {
     await Payment.updateOne({ providerRef: reference, status: "pending" }, { status: "failed" });
   }

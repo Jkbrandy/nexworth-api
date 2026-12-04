@@ -3,6 +3,7 @@ import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
 import cookieParser from "cookie-parser";
+import { originCheck } from "./middleware/originCheck.js";
 import { env, corsOrigins } from "./config/env.js";
 import authRoutes from "./routes/auth.routes.js";
 import userRoutes from "./routes/user.routes.js";
@@ -14,6 +15,7 @@ import transactionRoutes from "./routes/transaction.routes.js";
 import { credentialRouter, offerRouter, verificationRouter, adminRouter } from "./routes/stub.routes.js";
 
 const app = express();
+app.set("trust proxy", env.TRUST_PROXY_HOPS);
 
 app.use(helmet());
 app.use(
@@ -22,6 +24,7 @@ app.use(
     credentials: true,
   }),
 );
+app.use(originCheck);
 app.use(morgan(env.NODE_ENV === "development" ? "dev" : "combined"));
 app.use(
   express.json({

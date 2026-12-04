@@ -1,6 +1,6 @@
 import { resend } from "../config/resend.js";
 import { env } from "../config/env.js";
-import { renderEmail } from "./emailTemplate.js";
+import { renderEmail, emailCodeBlock } from "./emailTemplate.js";
 
 export async function sendWelcomeEmail(to: string, name: string) {
   const subject = "Welcome to Nexworth";
@@ -38,4 +38,19 @@ export async function sendSetPasswordEmail(to: string, name: string, token: stri
       cta: { label: "Set your password", url },
     }),
   });
+}
+
+/** Throws if Resend rejects the message — the caller must not tell the user a code is on its way otherwise. */
+export async function sendLoginCodeEmail(to: string, name: string, code: string) {
+  const { error } = await resend.emails.send({
+    from: env.RESEND_FROM_EMAIL,
+    to,
+    subject: "Your Nexworth sign-in code",
+    html: renderEmail({
+      previewText: "Enter this code to finish signing in.",
+      heading: `Hi ${name}, here's your sign-in code`,
+      bodyHtml: `<p>Enter this code to finish signing in. It expires in 10 minutes.</p>${emailCodeBlock(code)}<p>If you didn't try to sign in, change your password.</p>`,
+    }),
+  });
+  if (error) throw new Error(error.message);
 }

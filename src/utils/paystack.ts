@@ -3,6 +3,12 @@ import { env } from "../config/env.js";
 
 const PAYSTACK_BASE_URL = "https://api.paystack.co";
 
+/** What Paystack says was actually charged — amount is in the currency's subunit (pesewas, cents). */
+export interface PaidAmount {
+  amount?: number;
+  currency?: string;
+}
+
 /**
  * Confirms a transaction's outcome directly with Paystack. Used both as the
  * immediate confirmation path right after the Inline/Popup checkout reports
@@ -12,7 +18,7 @@ const PAYSTACK_BASE_URL = "https://api.paystack.co";
  */
 export async function verifyTransaction(
   reference: string,
-): Promise<{ success: boolean }> {
+): Promise<{ success: boolean; paid: PaidAmount }> {
   const res = await fetch(
     `${PAYSTACK_BASE_URL}/transaction/verify/${encodeURIComponent(reference)}`,
     {
@@ -22,9 +28,12 @@ export async function verifyTransaction(
 
   const data = (await res.json()) as {
     status: boolean;
-    data?: { status: string };
+    data?: { status: string } & PaidAmount;
   };
-  return { success: res.ok && data.status && data.data?.status === "success" };
+  return {
+    success: res.ok && data.status && data.data?.status === "success",
+    paid: { amount: data.data?.amount, currency: data.data?.currency },
+  };
 }
 
 /** Verifies the `x-paystack-signature` header against the raw request body per Paystack's webhook spec. */

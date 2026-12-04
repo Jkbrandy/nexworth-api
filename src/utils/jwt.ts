@@ -4,13 +4,18 @@ import { env } from "../config/env.js";
 export interface JwtPayload {
   sub: string; // user id
   role: "user" | "admin" | "merchant";
+  // Hash of the user-agent and IP the session was issued to.
+  fp: string;
   // Added by jsonwebtoken itself when `expiresIn`/`iat` are used — not set by us directly.
   exp?: number;
   iat?: number;
 }
 
-export function signToken(payload: { sub: string; role: "user" | "admin" | "merchant" }) {
-  return jwt.sign(payload, env.JWT_SECRET, { expiresIn: env.JWT_EXPIRE as jwt.SignOptions["expiresIn"] });
+/** A session ends after this long without activity; the client renews it while the user is active. */
+export const SESSION_IDLE_MS = 10 * 60 * 1000;
+
+export function signToken(payload: { sub: string; role: "user" | "admin" | "merchant"; fp: string }) {
+  return jwt.sign(payload, env.JWT_SECRET, { expiresIn: SESSION_IDLE_MS / 1000 });
 }
 
 export function verifyToken(token: string): JwtPayload {

@@ -6,7 +6,9 @@ const envSchema = z.object({
   NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
   MONGODB_URI: z.string().min(1, "MONGODB_URI is required"),
   JWT_SECRET: z.string().min(1, "JWT_SECRET is required"),
-  JWT_EXPIRE: z.string().default("7d"),
+  // Number of reverse proxies in front of the API (0 when directly exposed).
+  // Sessions are bound to the client IP, which is only visible with this set.
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
   // Reserved for a future refresh-token increment — not used by the current
   // single-access-token auth flow.
   JWT_REFRESH_SECRET: z.string().optional(),

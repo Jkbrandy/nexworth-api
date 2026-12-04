@@ -58,6 +58,15 @@ const userSchema = new Schema(
     verificationCodeHash: { type: String, select: false },
     verificationCodeExpiresAt: { type: Date, select: false },
     verificationAttempts: { type: Number, default: 0, select: false },
+    // The emailed second step of every login (see loginOtpController). The
+    // challenge hash identifies one password-verified attempt; no session
+    // cookie exists until its code is confirmed.
+    loginChallengeHash: { type: String, select: false, index: true },
+    loginCodeHash: { type: String, select: false },
+    loginCodeExpiresAt: { type: Date, select: false },
+    loginCodeSentAt: { type: Date, select: false },
+    loginCodeSends: { type: Number, select: false },
+    loginCodeAttempts: { type: Number, select: false },
     status: { type: String, enum: USER_STATUSES, default: "pending" },
     // Set on rejection so the user can see why; cleared on resubmission/approval.
     rejectionReason: { type: String },
