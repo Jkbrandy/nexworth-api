@@ -31,6 +31,8 @@ const envSchema = z.object({
   SMS_KYC_APPROVED_MESSAGE: z
     .string()
     .default("You're verified! Complete payment to activate your digital discount card."),
+  // Cloudflare Turnstile. Optional — the bot check is skipped while unset.
+  TURNSTILE_SECRET_KEY: z.string().optional(),
   CLIENT_URL: z.string().default("http://localhost:3000"),
   // Comma-separated extra origins allowed to call the API (e.g. a Vercel
   // preview/production URL) beyond CLIENT_URL, which stays the one used for
