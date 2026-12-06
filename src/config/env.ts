@@ -33,6 +33,10 @@ const envSchema = z.object({
     .default("You're verified! Complete payment to activate your digital discount card."),
   // Cloudflare Turnstile. Optional — the bot check is skipped while unset.
   TURNSTILE_SECRET_KEY: z.string().optional(),
+  // Starting annual card fee per market. Used only to create a market's price
+  // the first time; after that, admin settings are authoritative.
+  PRICE_GH_AMOUNT: z.coerce.number().positive().default(99), // GHS
+  PRICE_UK_AMOUNT: z.coerce.number().positive().default(12), // USD
   CLIENT_URL: z.string().default("http://localhost:3000"),
   // Comma-separated extra origins allowed to call the API (e.g. a Vercel
   // preview/production URL) beyond CLIENT_URL, which stays the one used for
